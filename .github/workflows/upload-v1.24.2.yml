@@ -1,0 +1,46 @@
+name: Upload ONNX Runtime 1.24.2
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency: onnx-runtime-1.24.2-draft
+
+jobs:
+  upload:
+    if: github.repository == 'Trickfest/ONNXRuntimeAppleArtifacts' && github.ref == 'refs/heads/main'
+    runs-on: xcode-27
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+      ARCHIVE: onnxruntime-1.24.2-nuget-apple.zip
+      CHECKSUM: 99d4d32b79e4c951a45e322e3c4c5eb08171d9b0199b68dd5c0d4c11a9e32c1d
+    steps:
+      - name: Reproduce the pinned archive
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          xcodebuild -version | grep -Fx 'Build version 27A9275'
+          /usr/bin/python3 -c 'import platform, zlib; print(platform.python_version(), zlib.ZLIB_RUNTIME_VERSION)'
+          cd "$RUNNER_TEMP"
+          git clone --depth 1 --branch v1.24.2 https://github.com/Trickfest/ONNXRuntimeAppleArtifacts.git packager
+          git clone --depth 1 --branch v2.0.0 https://github.com/Trickfest/MaiaEmbedded.git assembler
+          test "$(git -C packager rev-parse HEAD)" = d41edb7dc05addc8db35089048ed5fa423bd4585
+          test "$(git -C assembler rev-parse HEAD)" = feb2f2fb25265d655d74e9af427bb5e48da74966
+          /usr/bin/python3 assembler/Scripts/provision-onnx-runtime.py --output "$PWD/onnxruntime.xcframework"
+          /usr/bin/python3 packager/package-xcframework.py onnxruntime.xcframework "$ARCHIVE"
+          printf '%s  %s\n' "$CHECKSUM" "$ARCHIVE" | shasum -a 256 -c -
+
+      - name: Upload the verified archive to the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          release_id=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.tag_name == "v1.24.2" and .draft) | .id')
+          test -n "$release_id"
+          gh api "repos/$GITHUB_REPOSITORY/releases/$release_id/assets" | jq -e 'length == 0' >/dev/null
+          gh release upload v1.24.2 "$ARCHIVE" --repo "$GITHUB_REPOSITORY"
